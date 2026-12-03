@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { DateTime } from 'luxon';
 import { createLuxonAdapter } from '@gracefullight/saju/adapters/luxon';
 import { getSaju } from '@gracefullight/saju';
-import { processNaming } from './naming';
+import { groupAndRankNames, processNaming } from './naming';
 
 import './App.css';
 
@@ -22,6 +22,23 @@ const WUXING_INFO = {
   水: { label: '수(水)', className: 'wuxing-water' },
 };
 
+const SORT_OPTIONS = [
+  { value: 'recommend', label: '종합 추천순' },
+  { value: 'koreanUsage', label: '한글 인용 횟수순' },
+  { value: 'hanjaUsage', label: '한자 인용 횟수순' },
+  { value: 'hangul', label: '가나다순' },
+];
+
+const PAGE_SIZE = 30;
+const DEFAULT_HANJA_PREVIEW = 6;
+
+const formatCompactCount = (value) => {
+  if (value >= 10000) {
+    return `${(value / 10000).toFixed(1).replace(/\.0$/, '')}만`;
+  }
+  return value.toLocaleString();
+};
+
 function App() {
   const [name, setName] = useState([]);
   const [hanjaNameCount, setHanjaNameCount] = useState(0);
@@ -33,25 +50,15 @@ function App() {
 
   const [yongShenElements, setYongShenElements] = useState([]);
   const [submittedSurnameHanja, setSubmittedSurnameHanja] = useState('');
+
   const [searchQuery, setSearchQuery] = useState('');
+  const [sortBy, setSortBy] = useState('recommend');
+  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+  const [expandedHanjaNames, setExpandedHanjaNames] = useState(() => new Set());
+
   const [isLoading, setIsLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [errorMessage, setErrorMessage] = useState('');
-
-  const getOwnNaming = async (lastName, birthDateTime, gender, len = 2) => {
-    const adapter = await createLuxonAdapter();
-
-    const {
-      yongShen: { primary, secondary },
-    } = getSaju(birthDateTime, {
-      adapter,
-      gender,
-    });
-
-    const elements = [primary.hanja, secondary.hanja];
-    const results = processNaming(lastName, elements, gender, len);
-    return { results, elements };
-  };
 
   const handleSubmit = async (event) => {
     event.preventDefault();
@@ -78,10 +85,20 @@ function App() {
         { zone: 'Asia/Seoul' }
       );
 
+      const adapter = await createLuxonAdapter();
+      const {
+        yongShen: { primary, secondary },
+      } = getSaju(birthDateTime, {
+        adapter,
+        gender: sex,
+      });
+
+      const elements = [primary?.hanja, secondary?.hanja].filter(Boolean);
+
       console.time('NamingTimer');
-      const { results: finalResult, elements } = await getOwnNaming(
+      const rawResults = processNaming(
         { hanja: trimmedHanja, hangul: trimmedHangul },
-        birthDateTime,
+        elements,
         sex
       );
       console.timeEnd('NamingTimer');
@@ -90,7 +107,7 @@ function App() {
       setYongShenElements(elements);
       setSubmittedSurnameHanja(trimmedHanja);
 
-      if (!finalResult) {
+      if (!rawResults) {
         setName([]);
         setHanjaNameCount(0);
         setErrorMessage(
@@ -99,20 +116,10 @@ function App() {
         return;
       }
 
-      setHanjaNameCount(finalResult.length);
-
-      const groupedMap = new Map();
-      for (const item of finalResult) {
-        if (!groupedMap.has(item.hangul)) {
-          groupedMap.set(item.hangul, { hangul: item.hangul, children: [] });
-        }
-        groupedMap.get(item.hangul).children.push(item);
-      }
-
-      const nameList = Array.from(groupedMap.values()).sort((a, b) =>
-        a.hangul.localeCompare(b.hangul, 'ko')
-      );
-      setName(nameList);
+      setHanjaNameCount(rawResults.length);
+      setName(groupAndRankNames(rawResults));
+      setVisibleCount(PAGE_SIZE);
+      setExpandedHanjaNames(new Set());
     } catch (error) {
       console.error(error);
       setErrorMessage('이름을 계산하는 중 오류가 발생했습니다. 입력값을 다시 확인해 주세요.');
@@ -121,11 +128,49 @@ function App() {
     }
   };
 
-  const filteredNames = useMemo(() => {
+  const filteredAndSortedNames = useMemo(() => {
     const query = searchQuery.trim();
-    if (!query) return name;
-    return name.filter((item) => item.hangul.includes(query));
-  }, [name, searchQuery]);
+    const filtered = query ? name.filter((item) => item.hangul.includes(query)) : name;
+
+    const sorted = [...filtered];
+    switch (sortBy) {
+      case 'koreanUsage':
+        sorted.sort(
+          (a, b) => b.minKoreanUsage - a.minKoreanUsage || b.avgKoreanUsage - a.avgKoreanUsage
+        );
+        break;
+      case 'hanjaUsage':
+        sorted.sort(
+          (a, b) => b.bestHanjaUsage - a.bestHanjaUsage || b.bestAvgHanjaUsage - a.bestAvgHanjaUsage
+        );
+        break;
+      case 'hangul':
+        sorted.sort((a, b) => a.hangul.localeCompare(b.hangul, 'ko'));
+        break;
+      case 'recommend':
+      default:
+        sorted.sort((a, b) => b.recommendScore - a.recommendScore);
+        break;
+    }
+    return sorted;
+  }, [name, searchQuery, sortBy]);
+
+  const visibleNames = useMemo(
+    () => filteredAndSortedNames.slice(0, visibleCount),
+    [filteredAndSortedNames, visibleCount]
+  );
+
+  const toggleHanjaExpand = (hangulName) => {
+    setExpandedHanjaNames((prev) => {
+      const next = new Set(prev);
+      if (next.has(hangulName)) {
+        next.delete(hangulName);
+      } else {
+        next.add(hangulName);
+      }
+      return next;
+    });
+  };
 
   const applyPreset = (preset) => {
     setHangul(preset.hangul);
@@ -143,7 +188,7 @@ function App() {
           <h1 className="brand-title">명운</h1>
         </div>
         <p className="brand-subtitle">
-          사주 용신과 81수리·음양·발음오행을 반영한 성명학 작명
+          사주 용신과 81수리·음양·발음오행·인용 빈도를 반영한 성명학 작명
         </p>
       </header>
 
@@ -275,7 +320,7 @@ function App() {
               <h3 className="summary-heading">
                 이 사주에 맞는 한글 이름은{' '}
                 <span className="summary-highlight">{name.length.toLocaleString()}개</span>이고,
-                한자 이름은{' '}
+                한자 조합은{' '}
                 <span className="summary-highlight">{hanjaNameCount.toLocaleString()}개</span>
                 입니다.
               </h3>
@@ -295,66 +340,156 @@ function App() {
               )}
             </div>
 
-            <div className="search-bar">
+            <div className="result-toolbar">
               <input
                 type="text"
                 className="search-input"
                 placeholder="결과 내 한글 이름 검색 (예: 서준, 지우)"
                 value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
+                onChange={(e) => {
+                  setSearchQuery(e.target.value);
+                  setVisibleCount(PAGE_SIZE);
+                }}
                 aria-label="결과 내 한글 이름 검색"
               />
+
+              <select
+                className="sort-select"
+                value={sortBy}
+                onChange={(e) => {
+                  setSortBy(e.target.value);
+                  setVisibleCount(PAGE_SIZE);
+                }}
+                aria-label="정렬 기준"
+              >
+                {SORT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+
               <span className="search-count">
-                표시 {filteredNames.length.toLocaleString()}건
+                표시 {filteredAndSortedNames.length.toLocaleString()}건
               </span>
             </div>
           </div>
 
-          <div className="name-list">
-            {filteredNames.map((item) => (
-              <details className="name-details" key={item.hangul}>
-                <summary className="name-summary">
-                  <div className="summary-left">
-                    <span className="hangul-name">{item.hangul}</span>
-                    <span className="variant-count">{item.children.length}개 한자 조합</span>
-                  </div>
-                  <span className="chevron" aria-hidden="true">
-                    ▼
-                  </span>
-                </summary>
+          {filteredAndSortedNames.length === 0 ? (
+            <div className="feedback-banner empty">
+              입력하신 검색어와 일치하는 이름이 없습니다.
+            </div>
+          ) : (
+            <>
+              <div className="name-list">
+                {visibleNames.map((item) => {
+                  const isExpanded = expandedHanjaNames.has(item.hangul);
+                  const visibleChildren = isExpanded
+                    ? item.children
+                    : item.children.slice(0, DEFAULT_HANJA_PREVIEW);
+                  const hiddenHanjaCount = item.children.length - DEFAULT_HANJA_PREVIEW;
 
-                <ul className="hanja-grid">
-                  {item.children.map((child, i) => (
-                    <li className="hanja-item" key={`${child.hanja}-${i}`}>
-                      <div className="hanja-item-top">
-                        <span className="hanja-chars">
-                          {submittedSurnameHanja}
-                          {child.hanja}
-                        </span>
-                        <span className="stroke-badge">{child.strokes.join(' · ')}획</span>
-                      </div>
-                      {child.suri && (
-                        <div className="suri-row">
-                          <span className="suri-pill">
-                            원 <strong>{child.suri.won}</strong>
+                  return (
+                    <details className="name-details" key={item.hangul}>
+                      <summary className="name-summary">
+                        <div className="summary-left">
+                          <span className="hangul-name">{item.hangul}</span>
+                          <span className="korean-usage-badge">
+                            한글 인용 {item.koreanUsageCounts.map(formatCompactCount).join(' · ')}
                           </span>
-                          <span className="suri-pill">
-                            형 <strong>{child.suri.hyung}</strong>
-                          </span>
-                          <span className="suri-pill">
-                            이 <strong>{child.suri.lee}</strong>
-                          </span>
-                          <span className="suri-pill">
-                            정 <strong>{child.suri.jung}</strong>
+                          <span className="variant-count">
+                            {item.children.length.toLocaleString()}개 한자 조합
                           </span>
                         </div>
+                        <span className="chevron" aria-hidden="true">
+                          ▼
+                        </span>
+                      </summary>
+
+                      <ul className="hanja-grid">
+                        {visibleChildren.map((child, i) => (
+                          <li className="hanja-item" key={`${child.hanja}-${i}`}>
+                            <div className="hanja-item-top">
+                              <span className="hanja-chars">
+                                {submittedSurnameHanja}
+                                {child.hanja}
+                              </span>
+                              <span className="stroke-badge">{child.strokes.join(' · ')}획</span>
+                            </div>
+
+                            <div className="hanja-meaning-list">
+                              {child.hanjaDetails.map((detail, dIdx) => {
+                                const elClass = WUXING_INFO[detail.element]?.className || '';
+                                return (
+                                  <div
+                                    className="hanja-meaning-row"
+                                    key={`${detail.char}-${dIdx}`}
+                                  >
+                                    <span className="hanja-meaning-text">
+                                      {detail.meaning ? `${detail.meaning} ` : ''}
+                                      <strong>{detail.char}</strong>
+                                    </span>
+                                    <span className={`hanja-el-tag ${elClass}`}>
+                                      {detail.element}
+                                    </span>
+                                    <span className="hanja-usage-num">
+                                      한자 인용 {detail.usageCountHanja.toLocaleString()}
+                                    </span>
+                                  </div>
+                                );
+                              })}
+                            </div>
+
+                            {child.suri && (
+                              <div className="suri-row">
+                                <span className="suri-pill">
+                                  원 <strong>{child.suri.won}</strong>
+                                </span>
+                                <span className="suri-pill">
+                                  형 <strong>{child.suri.hyung}</strong>
+                                </span>
+                                <span className="suri-pill">
+                                  이 <strong>{child.suri.lee}</strong>
+                                </span>
+                                <span className="suri-pill">
+                                  정 <strong>{child.suri.jung}</strong>
+                                </span>
+                              </div>
+                            )}
+                          </li>
+                        ))}
+                      </ul>
+
+                      {hiddenHanjaCount > 0 && (
+                        <div className="hanja-more-footer">
+                          <button
+                            type="button"
+                            className="show-more-hanja-btn"
+                            onClick={() => toggleHanjaExpand(item.hangul)}
+                          >
+                            {isExpanded
+                              ? `대표 한자 ${DEFAULT_HANJA_PREVIEW}개만 보기`
+                              : `한자 조합 ${hiddenHanjaCount.toLocaleString()}개 더 보기`}
+                          </button>
+                        </div>
                       )}
-                    </li>
-                  ))}
-                </ul>
-              </details>
-            ))}
-          </div>
+                    </details>
+                  );
+                })}
+              </div>
+
+              {filteredAndSortedNames.length > visibleCount && (
+                <button
+                  type="button"
+                  className="load-more-button"
+                  onClick={() => setVisibleCount((prev) => prev + PAGE_SIZE)}
+                >
+                  이름 더 보기 (남은{' '}
+                  {(filteredAndSortedNames.length - visibleCount).toLocaleString()}개)
+                </button>
+              )}
+            </>
+          )}
         </section>
       )}
 

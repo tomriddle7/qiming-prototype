@@ -8,19 +8,19 @@ const chosungArr = ['ㄱ', 'ㄲ', 'ㄴ', 'ㄷ', 'ㄸ', 'ㄹ', 'ㅁ', 'ㅂ', 'ㅃ
 const jungseongArr = ['ㅏ', 'ㅐ', 'ㅑ', 'ㅒ', 'ㅓ', 'ㅔ', 'ㅕ', 'ㅖ', 'ㅗ', 'ㅘ', 'ㅙ', 'ㅚ', 'ㅛ', 'ㅜ', 'ㅝ', 'ㅞ', 'ㅟ', 'ㅠ', 'ㅡ', 'ㅢ', 'ㅣ'];
 const jongseongArr = ['', 'ㄱ', 'ㄲ', 'ㄳ', 'ㄴ', 'ㄵ', 'ㄶ', 'ㄷ', 'ㄹ', 'ㄺ', 'ㄻ', 'ㄼ', 'ㄽ', 'ㄾ', 'ㄿ', 'ㅀ', 'ㅁ', 'ㅂ', 'ㅄ', 'ㅅ', 'ㅆ', 'ㅇ', 'ㅈ', 'ㅊ', 'ㅋ', 'ㅌ', 'ㅍ', 'ㅎ'];
 const proWuXing = {
-    木: ['ㄱ', 'ㅋ'],
-    火: ['ㄴ', 'ㄷ', 'ㄹ', 'ㅌ'],
-    土: ['ㅇ', 'ㅎ'],
-    金: ['ㅅ', 'ㅈ', 'ㅊ'],
-    水: ['ㅁ', 'ㅂ', 'ㅍ'],
+  木: ['ㄱ', 'ㅋ'],
+  火: ['ㄴ', 'ㄷ', 'ㄹ', 'ㅌ'],
+  土: ['ㅇ', 'ㅎ'],
+  金: ['ㅅ', 'ㅈ', 'ㅊ'],
+  水: ['ㅁ', 'ㅂ', 'ㅍ'],
 };
 
 const sangsaengMap = {
-    '木': ['木', '火', '水'],
-    '火': ['火', '土', '木'],
-    '土': ['土', '金', '火'],
-    '金': ['金', '水', '土'],
-    '水': ['水', '木', '金']
+    木: ['木', '火', '水'],
+    火: ['火', '土', '木'],
+    土: ['土', '金', '火'],
+    金: ['金', '水', '土'],
+    水: ['水', '木', '金']
 };
 
 const wordObj = {
@@ -46,123 +46,155 @@ const wordObj = {
 };
 
 const forbiddenHanja = new Set(['愛', '終', '美', '龍', '冬', '地', '石']);
+const suri81 = new Set([7, 8, 11, 13, 15, 16, 17, 18, 21, 23, 24, 25, 31, 32, 33, 35, 37, 38, 39]);
+const VARIANT_STATUS_REGEX = /속자|약자|간체자|고자|와자/;
+
+const DEFAULT_FILTER_STEPS = [
+  {
+    topPopularNames: 200,
+    minKoreanUsage: 15000,
+    minHanjaUsage: 500,
+    excludeVariants: true,
+    requirePrimary: true,
+  },
+  {
+    topPopularNames: 400,
+    minKoreanUsage: 5000,
+    minHanjaUsage: 300,
+    excludeVariants: true,
+    requirePrimary: true,
+  },
+  {
+    topPopularNames: 800,
+    minKoreanUsage: 1000,
+    minHanjaUsage: 100,
+    excludeVariants: true,
+    requirePrimary: false,
+  },
+  {
+    topPopularNames: null,
+    minKoreanUsage: 0,
+    minHanjaUsage: 0,
+    excludeVariants: false,
+    requirePrimary: false,
+  },
+];
+
+/**
+ * 호환 한자(예: 金 U+F90A)를 표준 한자(金 U+91D1)로 정규화한다.
+ */
+const normalizeElement = (el) => (el ? el.normalize('NFKC') : '');
+
+const buildSortedNames = (list) => list.map((item) => item.name);
+
+const SORTED_MALE_NAMES = buildSortedNames(male_name);
+const SORTED_FEMALE_NAMES = buildSortedNames(female_name);
+
+const exactBadNames = new Set();
+const badPatterns = [];
+
+for (const item of bad_name) {
+  if (item.includes('*')) {
+    let pattern = item
+      .replace(/\*/g, '.*')
+      .replace(/([+?^${}()|[\]/\\])/g, '\\$1');
+
+    if (!item.startsWith('*')) pattern = '^' + pattern;
+    if (!item.endsWith('*')) pattern = pattern + '$';
+
+    badPatterns.push(new RegExp(pattern));
+  } else {
+    exactBadNames.add(item);
+  }
+}
+
+const combinedBadRegex =
+  badPatterns.length > 0 ? new RegExp(badPatterns.map((p) => p.source).join('|')) : null;
 
 const getChosung = (str) => {
-    const code = str.codePointAt(0) - 44032;
-
-    const chosung = Math.floor(code / (21 * 28));
-    // const jungseong = Math.floor((code % (21 * 28)) / 28);
-    // const jongseong = (code % (21 * 28)) % 28;
-
-    return chosungArr[chosung];
+  if (!str) return null;
+  const code = str.codePointAt(0) - 44032;
+  if (code < 0 || code >= 11172) return null;
+  const chosung = Math.floor(code / (21 * 28));
+  return chosungArr[chosung] || null;
 };
 
 const getProWuXing = (char) => {
-    for (const [key, value] of Object.entries(proWuXing)) {
-        if (value.includes(char)) {
-            return key;
-        }
+  if (!char) return null;
+  for (const [key, value] of Object.entries(proWuXing)) {
+    if (value.includes(char)) {
+      return key;
     }
+  }
+  return null;
 };
 
-function getRecursiveProducts(matrix) {
-    // 베이스 케이스 1: 행렬이 비어있는 경우
-    if (matrix.length === 0) return [];
+const matchesPhoneticFlow = (surnameSound, givenName) => {
+  let prevEl = getProWuXing(getChosung(surnameSound));
+  if (!prevEl) return false;
 
-    // 베이스 케이스 2: 마지막 행인 경우, 해당 행의 요소들을 그대로 반환 (곱셈의 시작점)
-    if (matrix.length === 1) return matrix[0];
-
-    const firstRow = matrix[0];
-    const restOfMatrix = matrix.slice(1);
-
-    // 나머지 행들에 대해 먼저 재귀적으로 곱셈 결과를 가져옴
-    const combinedRest = getRecursiveProducts(restOfMatrix);
-
-    /**
-     * 한 요소와 배열의 모든 요소를 곱하는 내부 재귀 함수
-     */
-    function multiplyElementWithArray(val, arr) {
-        if (arr.length === 0) return [];
-        const [head, ...tail] = arr;
-        return [val + head, ...multiplyElementWithArray(val, tail)];
+  for (const char of Array.from(givenName)) {
+    const currEl = getProWuXing(getChosung(char));
+    if (!currEl || !sangsaengMap[prevEl]?.includes(currEl)) {
+      return false;
     }
+    prevEl = currEl;
+  }
 
-    /**
-     * 두 배열의 모든 조합을 곱해 합치는 내부 재귀 함수 (Cartesian Product)
-     */
-    function combine(arr1, arr2) {
-        if (arr1.length === 0) return [];
-        const [head, ...tail] = arr1;
-
-        // 현재 요소(head)와 arr2의 모든 곱 + 나머지 요소들과 arr2의 곱
-        return [...multiplyElementWithArray(head, arr2), ...combine(tail, arr2)];
-    }
-
-    return combine(firstRow, combinedRest);
+  return true;
 };
 
 /**
- * 모든 상생 경로를 찾는 재귀 함수
- * @param {string} currentElement 현재 오행
- * @param {number} targetLen 목표 이름 길이 (성 제외)
- * @returns {string[][]} 가능한 모든 오행 조합 배열
+ * 부족 오행 및 인용 횟수 기준을 반영해 음절별 한자 Map을 생성한다.
  */
-const getValidElementPaths = (currentElement, targetLen) => {
-    let results = [];
+const createDynamicWuXingMap = (favorableElements, options = {}) => {
+  const favorableSet = new Set(favorableElements.map(normalizeElement).filter(Boolean));
+  const { minKoreanUsage = 0, minHanjaUsage = 0, excludeVariants = false } = options;
 
-    const dfs = (path, depth) => {
-        if (depth === targetLen) {
-            results.push([...path]);
-            return;
-        }
+  const map = new Map();
 
-        const lastElement = path[path.length - 1];
-        const nextCandidates = sangsaengMap[lastElement];
+  for (const hanja of hanja_givenname) {
+    if (hanja.is_dictionary !== 'Y') continue;
+    if (forbiddenHanja.has(hanja.hanja_char)) continue;
+    if (!favorableSet.has(normalizeElement(hanja.resource_five_elements))) continue;
+    if ((hanja.usage_count_korean ?? 0) < minKoreanUsage) continue;
+    if ((hanja.usage_count_hanja ?? 0) < minHanjaUsage) continue;
+    if (
+      excludeVariants &&
+      hanja.authenticity_status &&
+      VARIANT_STATUS_REGEX.test(hanja.authenticity_status)
+    ) {
+      continue;
+    }
 
-        for (const next of nextCandidates) {
-            path.push(next);
-            dfs(path, depth + 1);
-            path.pop(); // 백트래킹
-        }
-    };
+    if (!map.has(hanja.naming_sound)) {
+      map.set(hanja.naming_sound, []);
+    }
+    map.get(hanja.naming_sound).push(hanja);
+  }
 
-    dfs([currentElement], 0);
-    // 첫 번째 요소는 성씨이므로 제거하고 이름 부분만 반환
-    return results.map(p => p.slice(1));
-};
+  for (const list of map.values()) {
+    list.sort((a, b) => (b.usage_count_hanja ?? 0) - (a.usage_count_hanja ?? 0));
+  }
 
-/**
-   * 부족 오행을 기반으로 한자 Map 동적 생성
-   * @param {string[]} favorableElements - 보충할 오행 리스트
-   * @returns {Map} 필터링된 한자 맵
-   */
-const createDynamicWuXingMap = (favorableElements) => {
-    const favorableSet = new Set(favorableElements);
-
-    return hanja_givenname
-        .filter(hanja => favorableSet.has(hanja.resource_five_elements))
-        .reduce((map, hanja) => {
-            if (!map.has(hanja.naming_sound)) map.set(hanja.naming_sound, []);
-            map.get(hanja.naming_sound).push(hanja);
-            return map;
-        }, new Map());
+  return map;
 };
 
 /**
  * 조합 생성을 위한 Generator (메모리 최적화)
  */
 function* cartesianProductGenerator(arrays) {
-    function* recursive(index, current) {
-        if (index === arrays.length) {
-            yield current;
-            return;
-        }
-        for (const item of arrays[index]) {
-            yield* recursive(index + 1, [...current, item]);
-        }
+  function* recursive(index, current) {
+    if (index === arrays.length) {
+      yield current;
+      return;
     }
-    yield* recursive(0, []);
-};
+    for (const item of arrays[index]) {
+      yield* recursive(index + 1, [...current, item]);
+    }
+  }
+  yield* recursive(0, []);
+}
 
 /**
  * 음양 조화 체크 함수
@@ -170,130 +202,206 @@ function* cartesianProductGenerator(arrays) {
  * @returns {boolean} 조화가 맞으면 true
  */
 const checkYinYang = (strokes) => {
-    const counts = strokes.map(s => s % 2 === 0 ? '음' : '양');
-    const uniqueTypes = new Set(counts);
-    // 모든 획수가 음이거나 양인 경우 false 반환
-    return uniqueTypes.size > 1;
+  const counts = strokes.map((s) => (s % 2 === 0 ? '음' : '양'));
+  return new Set(counts).size > 1;
 };
 
-const get_phonetic_matches = (firstName, len = 2) => {
-    const startPronounce = getProWuXing(getChosung(firstName));
+const findSurnameObject = (lastName) => {
+  const hangul = lastName.hangul;
+  const hanja = lastName.hanja;
+  const normalizedTarget = hanja.normalize('NFKC');
 
-    // 1. 성씨 오행으로부터 가능한 모든 상생 오행 경로 추출
-    // 예: '이'(水) -> [['木', '火'], ['木', '木'], ['金', '水'], ...]
-    const validPaths = getValidElementPaths(startPronounce, len);
+  return (
+    hanja_givenname.find(
+      (item) =>
+        item.is_dictionary === 'Y' &&
+        item.naming_sound === hangul &&
+        item.hanja_char === hanja
+    ) ||
+    hanja_givenname.find(
+      (item) =>
+        item.is_dictionary === 'Y' &&
+        item.naming_sound === hangul &&
+        item.hanja_char.normalize('NFKC') === normalizedTarget
+    ) ||
+    hanja_givenname.find(
+      (item) =>
+        item.naming_sound === hangul &&
+        (item.hanja_char === hanja || item.hanja_char.normalize('NFKC') === normalizedTarget)
+    )
+  );
+};
 
-    let allNames = [];
+const runProcessNaming = (lastNameObj, normalizedFavorable, gender, len, stepOptions) => {
+  const { topPopularNames, minKoreanUsage, minHanjaUsage, excludeVariants, requirePrimary } =
+    stepOptions;
 
-    // 2. 각 경로별로 해당하는 한글 조합 생성
-    for (const path of validPaths) {
-        const syllableCandidates = path.map(element => {
-            const choList = proWuXing[element] || [];
-            return choList.flatMap(cho => wordObj[cho] || []);
+  const primaryElement = normalizedFavorable[0] || '';
+  const wuXingMap = createDynamicWuXingMap(normalizedFavorable, {
+    minKoreanUsage,
+    minHanjaUsage,
+    excludeVariants,
+  });
+
+  const sortedNames = gender === 'male' ? SORTED_MALE_NAMES : SORTED_FEMALE_NAMES;
+  const targetNames = topPopularNames ? sortedNames.slice(0, topPopularNames) : sortedNames;
+  const goodNames = [];
+
+  for (const givenName of targetNames) {
+    if (givenName.length !== len) continue;
+    if (!matchesPhoneticFlow(lastNameObj.naming_sound, givenName)) continue;
+
+    const fullName = lastNameObj.naming_sound + givenName;
+    if (exactBadNames.has(fullName)) continue;
+    if (combinedBadRegex && combinedBadRegex.test(fullName)) continue;
+
+    const syllablesHanja = Array.from(givenName).map((char) => wuXingMap.get(char));
+    if (syllablesHanja.some((list) => !list || list.length === 0)) continue;
+
+    for (const combo of cartesianProductGenerator(syllablesHanja)) {
+      const primaryMatchCount = primaryElement
+        ? combo.filter((h) => normalizeElement(h.resource_five_elements) === primaryElement).length
+        : 0;
+
+      if (requirePrimary && primaryElement && primaryMatchCount < 1) continue;
+
+      const c1 = lastNameObj.original_stroke_count;
+      const strokes = combo.map((h) => h.original_stroke_count);
+
+      if (!checkYinYang([c1, ...strokes])) continue;
+
+      const sumGivenStrokes = strokes.reduce((a, b) => a + b, 0);
+      const won = sumGivenStrokes;
+      const hyung = c1 + strokes[0];
+      const lee = c1 + strokes[strokes.length - 1];
+      const jung = c1 + sumGivenStrokes;
+
+      if (suri81.has(won) && suri81.has(hyung) && suri81.has(lee) && suri81.has(jung)) {
+        const hanjaDetails = combo.map((h) => {
+          const usageCountKorean = h.usage_count_korean ?? 0;
+          const usageCountHanja = h.usage_count_hanja ?? 0;
+          return {
+            char: h.hanja_char,
+            meaning: h.naming_meaning || '',
+            sound: h.naming_sound,
+            element: normalizeElement(h.resource_five_elements),
+            stroke: h.original_stroke_count,
+            usageCountKorean,
+            usageCountHanja,
+            hanjaShareRatio: usageCountKorean > 0 ? usageCountHanja / usageCountKorean : 0,
+          };
         });
 
-        // 데카르트 곱으로 한글 이름 조합 생성
-        const pathNames = getRecursiveProducts(syllableCandidates);
-        allNames = allNames.concat(pathNames);
-    }
+        const minKorean = Math.min(...hanjaDetails.map((d) => d.usageCountKorean));
+        const avgKorean =
+          hanjaDetails.reduce((sum, d) => sum + d.usageCountKorean, 0) / hanjaDetails.length;
+        const minHanja = Math.min(...hanjaDetails.map((d) => d.usageCountHanja));
+        const avgHanja =
+          hanjaDetails.reduce((sum, d) => sum + d.usageCountHanja, 0) / hanjaDetails.length;
+        const avgShareRatio =
+          hanjaDetails.reduce((sum, d) => sum + d.hanjaShareRatio, 0) / hanjaDetails.length;
 
-    // 3. 중복 제거 및 반환
-    return [...new Set(allNames)];
+        const hanjaScore =
+          Math.log1p(minHanja) * 0.55 +
+          Math.log1p(avgHanja) * 0.30 +
+          primaryMatchCount * 0.35 +
+          avgShareRatio * 1.5;
+
+        goodNames.push({
+          hangul: fullName,
+          givenName,
+          hanja: combo.map((h) => h.hanja_char).join(''),
+          hanjaDetails,
+          strokes: [c1, ...strokes],
+          suri: { won, hyung, lee, jung },
+          primaryMatchCount,
+          minKoreanUsage: minKorean,
+          avgKoreanUsage: avgKorean,
+          minHanjaUsage: minHanja,
+          avgHanjaUsage: avgHanja,
+          hanjaScore,
+        });
+      }
+    }
+  }
+
+  return goodNames;
 };
 
-const processNaming = (lastName, favorable, gender, len = 2) => {
-    const lastNameObj = hanja_givenname.find(hanja =>
-        lastName.hanja === hanja.hanja_char
-        && lastName.hangul === hanja.naming_sound
+export const processNaming = (lastName, favorable, gender, len = 2, options) => {
+  const lastNameObj = findSurnameObject(lastName);
+  if (!lastNameObj) return;
+
+  const normalizedFavorable = favorable.map(normalizeElement).filter(Boolean);
+
+  if (options !== undefined) {
+    return runProcessNaming(lastNameObj, normalizedFavorable, gender, len, {
+      ...DEFAULT_FILTER_STEPS[0],
+      ...options,
+    });
+  }
+
+  for (const stepOptions of DEFAULT_FILTER_STEPS) {
+    const results = runProcessNaming(lastNameObj, normalizedFavorable, gender, len, stepOptions);
+    if (results.length > 0) {
+      return results;
+    }
+  }
+
+  return [];
+};
+
+export const groupAndRankNames = (results) => {
+  const groupedMap = new Map();
+
+  for (const item of results) {
+    if (!groupedMap.has(item.hangul)) {
+      groupedMap.set(item.hangul, {
+        hangul: item.hangul,
+        givenName: item.givenName,
+        children: [],
+      });
+    }
+    groupedMap.get(item.hangul).children.push(item);
+  }
+
+  const groups = [];
+  for (const group of groupedMap.values()) {
+    group.children.sort(
+      (a, b) =>
+        b.hanjaScore - a.hanjaScore ||
+        b.minHanjaUsage - a.minHanjaUsage ||
+        b.avgHanjaUsage - a.avgHanjaUsage
     );
 
-    if (!lastNameObj) return;
+    const best = group.children[0];
+    const koreanUsageCounts = best.hanjaDetails.map((d) => d.usageCountKorean);
+    const minKoreanUsage = best.minKoreanUsage;
+    const avgKoreanUsage = best.avgKoreanUsage;
+    const bestHanjaUsage = best.minHanjaUsage;
+    const bestAvgHanjaUsage = best.avgHanjaUsage;
+    const bestHanjaScore = best.hanjaScore;
+    const bestPrimaryMatchCount = best.primaryMatchCount;
 
-    // 해당 오행의 한자들로만 Map 구성 (동적 필터링)
-    const wuXingMap = createDynamicWuXingMap(favorable);
+    const recommendScore =
+      Math.log1p(minKoreanUsage) * 0.35 +
+      Math.log1p(avgKoreanUsage) * 0.15 +
+      Math.log1p(bestHanjaUsage) * 0.35 +
+      Math.log1p(bestAvgHanjaUsage) * 0.15 +
+      bestPrimaryMatchCount * 0.35;
 
-    const valid_hangul_names = get_phonetic_matches(lastNameObj.naming_sound, len);
-    const suri81 = new Set([7, 8, 11, 13, 15, 16, 17, 18, 21, 23, 24, 25, 31, 32, 33, 35, 37, 38, 39]);
-    const goodNames = [];
-
-    const nameList = gender === 'male' ? male_name : female_name;
-    const nameSet = new Set(nameList.map(name => name.name));
-
-    const exactBadNames = new Set();
-    // 2. 와일드카드 패턴을 위한 정규표현식 리스트
-    const badPatterns = [];
-
-    bad_name.forEach(item => {
-        if (item.includes('*')) {
-            // '*'를 정규표현식의 '.*'로 변환하고, 시작(^)과 끝($) 앵커 처리
-            let pattern = item
-                .replace(/\*/g, '.*')       // '*' -> '.*' (모든 문자열)
-                .replace(/([+?^${}()|[\]/\\])/g, '\\$1'); // 특수문자 이스케이프
-
-            // 패턴 형태에 따라 시작/끝 고정 여부 결정
-            if (!item.startsWith('*')) pattern = '^' + pattern;
-            if (!item.endsWith('*')) pattern = pattern + '$';
-
-            badPatterns.push(new RegExp(pattern));
-        } else {
-            exactBadNames.add(item);
-        }
+    groups.push({
+      ...group,
+      koreanUsageCounts,
+      minKoreanUsage,
+      avgKoreanUsage,
+      bestHanjaUsage,
+      bestAvgHanjaUsage,
+      bestHanjaScore,
+      bestPrimaryMatchCount,
+      recommendScore,
     });
+  }
 
-    // 모든 패턴을 하나로 통합 (성능 최적화: Or 연산)
-    const combinedBadRegex = new RegExp(badPatterns.map(p => p.source).join('|'));
-
-    for (const hangulName of valid_hangul_names) {
-        // 이름을 사용하는 사람이 없으면 패스
-        if (!nameSet.has(hangulName)) continue;
-
-        // 어감이 나쁜 이름이 있으면 패스
-        const fullName = lastNameObj.naming_sound + hangulName;
-        if (exactBadNames.has(fullName)) continue;
-        if (combinedBadRegex.test(fullName)) continue;
-
-        const syllablesHanja = Array.from(hangulName).map(char => wuXingMap.get(char));
-
-        // 해당 음절의 오행 한자가 하나라도 없으면 패스
-        if (syllablesHanja.some(list => !list || list.length === 0)) continue;
-
-        // Generator를 사용하여 메모리 효율적 탐색
-        for (const combo of cartesianProductGenerator(syllablesHanja)) {
-            // 1. 불용 한자 필터링
-            if (combo.some(h => forbiddenHanja.has(h.hanja_char))) continue;
-
-            const c1 = lastNameObj.original_stroke_count;
-            const strokes = combo.map(h => h.original_stroke_count);
-
-            // 2. 음양 조화 필터링
-            if (!checkYinYang([c1, ...strokes])) continue;
-
-            // 3. 81 수리 계산
-            const sumGivenStrokes = strokes.reduce((a, b) => a + b, 0);
-
-            /**
-             * 수리성명학 4격 (n자 이름 대응)
-             * 원격(元): 이름 전체 합
-             * 형격(亨): 성 + 이름 첫글자
-             * 이격(利): 성 + 이름 마지막글자
-             * 정격(貞): 성 + 이름 전체 합
-             */
-            const won = sumGivenStrokes;
-            const hyung = c1 + strokes[0];
-            const lee = c1 + strokes[strokes.length - 1];
-            const jung = c1 + sumGivenStrokes;
-
-            if (suri81.has(won) && suri81.has(hyung) && suri81.has(lee) && suri81.has(jung)) {
-                goodNames.push({
-                    hangul: lastNameObj.naming_sound + hangulName,
-                    hanja: combo.map(h => h.hanja_char).join(''),
-                    strokes: [c1, ...strokes],
-                    suri: { won, hyung, lee, jung }
-                });
-            }
-        }
-    }
-    return goodNames;
+  return groups.sort((a, b) => b.recommendScore - a.recommendScore);
 };
-
-export { processNaming };
